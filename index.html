@@ -5546,7 +5546,10 @@ function renderCalendarTab(){
     const isBankHoliday = bankHolidays.has(key);
     const ov = allOverrides.find(o => o.override_date === key);
     const dayPay = payRates.enabled ? shifts.reduce((sum, s) => sum + shiftPay(s, cursor.getDay()), 0) : 0;
-    const lineNum = shifts.length ? lineNumberForDate(key) : '';
+    // The line number belongs to the WEEK (see lineNumberForDate()), not the
+    // specific shift, so it's computed — and shown — for every day of that
+    // week regardless of whether there's a shift on it, not just working days.
+    const lineNum = lineNumberForDate(key);
     const dayAnnouncements = announcementsForDate(key);
 
     if(viewMode === 'list'){
@@ -5554,13 +5557,13 @@ function renderCalendarTab(){
       row.className = 'off-item';
       if(isBankHoliday) row.style.borderColor = 'var(--amber)';
       const dateLabel = cursor.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short'});
-      let label = dateLabel;
+      let label = dateLabel + (lineNum ? ' · Line ' + escapeHtml(lineNum) : '');
       let swatch = '';
       if(isHoliday){
         label += ' — <span class="cal-shift-name">Holiday</span>';
       } else if(shifts.length){
         swatch = shifts.map(s => '<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:' + (s.color||'#F2A93B') + ';margin-right:4px;"></span>').join('');
-        label += ' — <span class="cal-shift-name">' + escapeHtml(dayNamePrefix(ov) + multiShiftNameLabel(shifts) + (lineNum ? ' · Line ' + lineNum : '')) + '</span>' + escapeHtml(multiShiftDisplayTimeLabel(shifts, true));
+        label += ' — <span class="cal-shift-name">' + escapeHtml(dayNamePrefix(ov) + multiShiftNameLabel(shifts)) + '</span>' + escapeHtml(multiShiftDisplayTimeLabel(shifts, true));
         if(payRates.enabled) label += ' (£' + dayPay.toFixed(2) + ')';
       } else {
         label += ' — <span class="cal-shift-name">RD</span>';
