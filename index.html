@@ -5581,7 +5581,9 @@ function renderCalendarTab(){
       if(cursor.getDay() === weekStartDay || isFirstCell){
         const marker = document.createElement('div');
         marker.className = 'week-marker';
-        marker.textContent = cursor.toLocaleDateString(undefined, {day:'numeric', month:'short'});
+        // The line number belongs to the whole week, so it goes on the week's
+        // header rather than on each day's cell.
+        marker.textContent = cursor.toLocaleDateString(undefined, {day:'numeric', month:'short'}) + (lineNum ? ' · Line ' + lineNum : '');
         gridEl.appendChild(marker);
         getDayLabels().forEach(d=>{
           const lbl = document.createElement('div');
@@ -5607,7 +5609,7 @@ function renderCalendarTab(){
       cell.onclick = ()=>showDayDetail(key);
       if(isBankHoliday) cell.style.outline = '2px solid var(--amber)';
       if(isToday) cell.style.boxShadow = 'inset 0 0 0 2px var(--teal)';
-      let inner = String(cursor.getDate()) + (lineNum ? '<span class="pay-line">Line ' + escapeHtml(lineNum) + '</span>' : '');
+      let inner = String(cursor.getDate());
       if(isHoliday){
         inner += '<span class="pay-line">Holiday</span>';
         cell.style.background = 'var(--teal)';
