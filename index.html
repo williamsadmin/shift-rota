@@ -5607,7 +5607,7 @@ function renderCalendarTab(){
       cell.onclick = ()=>showDayDetail(key);
       if(isBankHoliday) cell.style.outline = '2px solid var(--amber)';
       if(isToday) cell.style.boxShadow = 'inset 0 0 0 2px var(--teal)';
-      let inner = String(cursor.getDate());
+      let inner = String(cursor.getDate()) + (lineNum ? '<span class="pay-line">Line ' + escapeHtml(lineNum) + '</span>' : '');
       if(isHoliday){
         inner += '<span class="pay-line">Holiday</span>';
         cell.style.background = 'var(--teal)';
@@ -5615,7 +5615,7 @@ function renderCalendarTab(){
       } else if(shifts.length){
         cell.style.background = multiShiftBackground(shifts);
         cell.style.color = '#203143';
-        inner += '<span class="cal-grid-name">' + escapeHtml(dayNamePrefix(ov) + multiShiftNameLabel(shifts) + (lineNum ? ' · L' + lineNum : '')) + '</span><span class="pay-line">' + escapeHtml(multiShiftDisplayTimeLabel(shifts, true)) + (payRates.enabled ? ' £'+dayPay.toFixed(2) : '') + '</span>';
+        inner += '<span class="cal-grid-name">' + escapeHtml(dayNamePrefix(ov) + multiShiftNameLabel(shifts)) + '</span><span class="pay-line">' + escapeHtml(multiShiftDisplayTimeLabel(shifts, true)) + (payRates.enabled ? ' £'+dayPay.toFixed(2) : '') + '</span>';
       } else {
         inner += '<span class="cal-grid-name">RD</span>';
       }
