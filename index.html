@@ -480,11 +480,11 @@
 
       <section>
         <p class="sec-title">Which duty is this?</p>
-        <p class="help" style="margin-top:0;">Seen a bus out on the road and want to know which duty it's running? Enter the route, a time, and (optionally) the direction — e.g. a place it's heading to or coming from.</p>
+        <p class="help" style="margin-top:0;">Seen a bus out on the road and want to know which duty it's running? Enter the route, a time, and (optionally) where it's heading — e.g. the place on its destination screen.</p>
         <div class="row">
           <div style="max-width:140px;"><label>Route</label><input type="text" id="route-search-route" placeholder="e.g. 6.1"></div>
           <div style="max-width:140px;"><label>Time (optional)</label><input type="time" id="route-search-time"></div>
-          <div><label>Direction (optional)</label><input type="text" id="route-search-direction" placeholder="e.g. Derby, Matlock, Outbound"></div>
+          <div><label>Heading to (optional)</label><input type="text" id="route-search-direction" placeholder="e.g. Derby, Matlock"></div>
         </div>
         <div class="row">
           <div style="max-width:200px;">
@@ -1537,10 +1537,9 @@ function searchShiftsByRoute(){
     t.legs_data.forEach(leg => {
       if((leg.route || '').trim().toLowerCase() !== routeLower) return;
       if(minute !== null && !legCoversMinute(leg, minute)) return;
-      if(direction){
-        const hay = ((leg.from || '') + ' ' + (leg.to || '') + ' ' + (leg.extra || '')).toLowerCase();
-        if(!hay.includes(direction)) return;
-      }
+      // Destination only: "Derby" means heading to Derby, so a leg coming
+      // *from* Derby must not match.
+      if(direction && !(leg.to || '').toLowerCase().includes(direction)) return;
       matches.push({ duty: t, leg });
     });
   });
@@ -1549,7 +1548,7 @@ function searchShiftsByRoute(){
   if(!matches.length){
     statusEl.style.color = 'var(--text-dim)';
     statusEl.textContent = 'No duty found covering route "' + routeQuery + '"'
-      + (time ? ' at ' + time : '') + (direction ? ' towards/from "' + document.getElementById('route-search-direction').value.trim() + '"' : '')
+      + (time ? ' at ' + time : '') + (direction ? ' heading to "' + document.getElementById('route-search-direction').value.trim() + '"' : '')
       + (weekday !== null ? ' on a ' + daySel.options[daySel.selectedIndex].text : '') + '.';
     return;
   }
