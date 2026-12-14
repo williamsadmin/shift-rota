@@ -486,6 +486,17 @@
           <div style="max-width:140px;"><label>Time (optional)</label><input type="time" id="route-search-time"></div>
           <div><label>Direction (optional)</label><input type="text" id="route-search-direction" placeholder="e.g. Derby, Matlock, Outbound"></div>
         </div>
+        <div class="row">
+          <div style="max-width:200px;">
+            <label>Day</label>
+            <select id="route-search-day">
+              <option value="">Any day</option>
+              <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
+              <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option>
+              <option value="6">Saturday</option>
+            </select>
+          </div>
+        </div>
         <button class="btn secondary full" type="button" onclick="searchShiftsByRoute()">Search</button>
         <div class="status" id="route-search-status"></div>
         <div id="route-search-results" style="margin-top:10px;"></div>
@@ -1328,6 +1339,13 @@ function friendLabel(p){
 }
 
 async function loadPeopleTab(){
+  // "Which duty is this?" defaults to today's weekday — you've usually just
+  // seen the bus — but can be switched to another day or "Any day".
+  const routeDaySel = document.getElementById('route-search-day');
+  if(routeDaySel && !routeDaySel.dataset.defaulted){
+    routeDaySel.value = String(new Date().getDay());
+    routeDaySel.dataset.defaulted = '1';
+  }
   const statusEl = document.getElementById('people-load-status');
   if(statusEl){ statusEl.style.color = 'var(--text-dim)'; statusEl.textContent = 'Loading people…'; }
   let profRes = await sb.from('profiles')
@@ -1507,12 +1525,15 @@ function searchShiftsByRoute(){
   const routeQuery = document.getElementById('route-search-route').value.trim();
   const time = document.getElementById('route-search-time').value;
   const direction = document.getElementById('route-search-direction').value.trim().toLowerCase();
+  const daySel = document.getElementById('route-search-day');
+  const weekday = daySel.value === '' ? null : parseInt(daySel.value, 10);
   if(!routeQuery){ statusEl.style.color = 'var(--danger)'; statusEl.textContent = 'Enter a route.'; return; }
   const minute = time ? parseTimeToMinutes(time) : null;
   const routeLower = routeQuery.toLowerCase();
 
   const matches = [];
-  templates.filter(t => userHasCategoryAccess(t.category) && Array.isArray(t.legs_data)).forEach(t => {
+  templates.filter(t => userHasCategoryAccess(t.category) && Array.isArray(t.legs_data)
+    && (weekday === null || !t.allowed_days || t.allowed_days[weekday] !== false)).forEach(t => {
     t.legs_data.forEach(leg => {
       if((leg.route || '').trim().toLowerCase() !== routeLower) return;
       if(minute !== null && !legCoversMinute(leg, minute)) return;
@@ -1528,7 +1549,8 @@ function searchShiftsByRoute(){
   if(!matches.length){
     statusEl.style.color = 'var(--text-dim)';
     statusEl.textContent = 'No duty found covering route "' + routeQuery + '"'
-      + (time ? ' at ' + time : '') + (direction ? ' towards/from "' + document.getElementById('route-search-direction').value.trim() + '"' : '') + '.';
+      + (time ? ' at ' + time : '') + (direction ? ' towards/from "' + document.getElementById('route-search-direction').value.trim() + '"' : '')
+      + (weekday !== null ? ' on a ' + daySel.options[daySel.selectedIndex].text : '') + '.';
     return;
   }
   statusEl.style.color = 'var(--teal)';
