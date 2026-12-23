@@ -288,6 +288,19 @@
       </header>
 
       <button type="button" class="btn secondary full" id="calendar-past-toggle" style="margin-bottom:14px;" onclick="toggleCalendarPastView()">▾ Show previous shifts</button>
+      <div class="row" id="calendar-past-range-row" style="display:none;margin-top:-6px;margin-bottom:14px;">
+        <div style="max-width:220px;">
+          <label>How far back</label>
+          <select id="calendar-past-range" onchange="renderCalendarTab()">
+            <option value="14" selected>2 weeks</option>
+            <option value="31">1 month</option>
+            <option value="62">2 months</option>
+            <option value="92">3 months</option>
+            <option value="183">6 months</option>
+            <option value="366">1 year</option>
+          </select>
+        </div>
+      </div>
 
       <section id="upcoming-banner" style="display:none;">
         <p class="sec-title" style="color:var(--amber);">Coming up in the next 2 days</p>
@@ -5499,11 +5512,21 @@ function getCalendarEndDate(today){
   return end;
 }
 
-const CALENDAR_PAST_DAYS = 14; // "Show previous shifts" reveals at least the last 2 weeks
+// How many days "Show previous shifts" reaches back — picked in the
+// "How far back" dropdown, 2 weeks by default.
+function calendarPastDays(){
+  const sel = document.getElementById('calendar-past-range');
+  return (sel && parseInt(sel.value, 10)) || 14;
+}
+
+function calendarPastLabel(){
+  const sel = document.getElementById('calendar-past-range');
+  return sel ? sel.options[sel.selectedIndex].text : '2 weeks';
+}
 
 function getCalendarStartDate(today){
   const start = new Date(today);
-  if(calendarShowPast) start.setDate(start.getDate() - CALENDAR_PAST_DAYS);
+  if(calendarShowPast) start.setDate(start.getDate() - calendarPastDays());
   return start;
 }
 
@@ -5543,6 +5566,8 @@ function renderCalendarTab(){
 
   const pastToggle = document.getElementById('calendar-past-toggle');
   if(pastToggle) pastToggle.textContent = calendarShowPast ? '▴ Hide previous shifts' : '▾ Show previous shifts';
+  const pastRangeRow = document.getElementById('calendar-past-range-row');
+  if(pastRangeRow) pastRangeRow.style.display = calendarShowPast ? '' : 'none';
 
   listEl.style.display = viewMode === 'list' ? 'block' : 'none';
   gridEl.style.display = viewMode === 'grid' ? '' : 'none';
@@ -5660,7 +5685,7 @@ function renderCalendarTab(){
   }
 
   incomeEl.innerHTML = payRates.enabled
-    ? '<div class="income-row total"><span>Estimated income, ' + (calendarShowPast ? 'the past 2 weeks + ' : '') + rangeLabel() + '</span><strong>£' + grandTotal.toFixed(2) + '</strong></div>'
+    ? '<div class="income-row total"><span>Estimated income, ' + (calendarShowPast ? 'the past ' + calendarPastLabel() + ' + ' : '') + rangeLabel() + '</span><strong>£' + grandTotal.toFixed(2) + '</strong></div>'
     : '';
 }
 
