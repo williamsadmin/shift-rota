@@ -1298,6 +1298,7 @@ let rotaStart = '';
 let rotaTemplateId = null;
 // Scheduled future rota versions: [{ effective_from, rota_start, weeks, week_start_day, pattern, rota_template_id }]
 let rotaSchedule = [];
+let savedBaseRota = null; // the base rota as last loaded/saved — persistRota() compares against it to spot hand edits
 // When editing a scheduled version, this holds its effective_from date; null = editing the current (base) rota.
 let editingRotaVersion = null;
 // Snapshot of the current (base) rota, authoritative while a scheduled version is loaded in the editor.
@@ -3566,6 +3567,7 @@ async function loadAccountData(){
       schedule: rotaSchedule, updated_at: new Date().toISOString()
     });
   }
+  savedBaseRota = { ...baseRota, pattern: [...baseRota.pattern] };
   document.getElementById('rota-start').value = rotaStart;
   document.getElementById('weeks-select').value = String(weeks);
   document.getElementById('week-start-day').value = String(weekStartDay);
@@ -5244,10 +5246,58 @@ function dateKeyLocal(d){
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
 }
 
-// Pick the rota version in effect on a date: the latest scheduled change whose
+// Past rota versions live in the same `schedule` array as future ones, told
+// apart by history_until (and no effective_from, so code that only looks at
+// scheduled changes — including the separate Cloudflare Worker — skips them).
+// Each covers history_from (null = since the start) up to but not including
+// history_until; recordRotaHistory() adds one whenever a rota is replaced.
+function isRotaHistoryEntry(s){
+  return !!(s && s.history_until && !s.effective_from);
+}
+
+// Saves `oldBase` as the rota that was in effect up to `cutoff` (the date the
+// rota replacing it takes over), so days before then keep showing what was
+// actually worked. Any history already reaching past `cutoff` is trimmed, as
+// the new rota now covers those days. Returns the updated schedule array.
+function recordRotaHistory(schedule, oldBase, cutoff){
+  schedule = Array.isArray(schedule) ? schedule : [];
+  if(!oldBase || !oldBase.rota_start || !cutoff) return schedule;
+  const rest = schedule.filter(s => !isRotaHistoryEntry(s));
+  const hist = schedule.filter(isRotaHistoryEntry);
+  const baseFrom = hist.reduce((m, h) => (!m || h.history_until > m) ? h.history_until : m, null);
+  let out = hist
+    .filter(h => !(h.history_from && h.history_from >= cutoff))
+    .map(h => h.history_until > cutoff ? { ...h, history_until: cutoff } : h);
+  if(!baseFrom || baseFrom < cutoff){
+    out.push({
+      history_from: baseFrom, history_until: cutoff,
+      rota_start: oldBase.rota_start, weeks: oldBase.weeks, week_start_day: oldBase.week_start_day,
+      pattern: [...(oldBase.pattern || [])], rota_template_id: oldBase.rota_template_id || null
+    });
+  }
+  out = out.filter(h => !h.history_from || h.history_from < h.history_until);
+  return rest.concat(out);
+}
+
+function rotaVersionChanged(a, b){
+  if(!a || !b) return false;
+  return a.rota_start !== b.rota_start || a.weeks !== b.weeks || a.week_start_day !== b.week_start_day
+    || JSON.stringify(a.pattern || []) !== JSON.stringify(b.pattern || []);
+}
+
+const KEEP_PAST_ROTA_PROMPT = 'This changes the rota.\n\n'
+  + 'OK — it applies from today, and days before today keep the rota that was actually in place.\n\n'
+  + 'Cancel — fix a mistake: it applies to every day this rota has covered, as well as future days (older rotas are left alone).';
+
+// Pick the rota version in effect on a date: a past version whose dates cover
+// it (see recordRotaHistory()), else the latest scheduled change whose
 // effective_from is on or before the date, else the base rota.
 function resolveRotaForDate(baseStart, baseWeeks, basePattern, schedule, dateStr, baseTemplateId){
   let v = { rota_start: baseStart, weeks: baseWeeks, pattern: basePattern, rota_template_id: baseTemplateId || null };
+  if(Array.isArray(schedule)){
+    const past = schedule.find(h => isRotaHistoryEntry(h) && (!h.history_from || h.history_from <= dateStr) && dateStr < h.history_until);
+    if(past) return { rota_start: past.rota_start, weeks: past.weeks, pattern: past.pattern, rota_template_id: past.rota_template_id || null };
+  }
   if(Array.isArray(schedule)){
     let best = null;
     for(const s of schedule){
@@ -5294,9 +5344,16 @@ function promoteDueRotaSchedule(){
   const due = rotaSchedule.filter(s => s && s.effective_from && s.effective_from <= todayKey);
   if(!due.length) return false;
   due.sort((a,b) => a.effective_from < b.effective_from ? -1 : 1);
-  const winner = due[due.length - 1];
-  baseRota = { rota_start: winner.rota_start, weeks: winner.weeks, week_start_day: winner.week_start_day, pattern: winner.pattern, rota_template_id: winner.rota_template_id || null };
+  // Each version being replaced is kept as history up to the day its
+  // replacement starts, so past days still show what was actually worked.
+  for(const next of due){
+    rotaSchedule = recordRotaHistory(rotaSchedule, baseRota, next.effective_from);
+    baseRota = { rota_start: next.rota_start, weeks: next.weeks, week_start_day: next.week_start_day, pattern: next.pattern, rota_template_id: next.rota_template_id || null };
+  }
   rotaSchedule = rotaSchedule.filter(s => !(s && s.effective_from && s.effective_from <= todayKey));
+  // Already recorded as history above — persistRota() mustn't treat this as
+  // a hand edit of the base and ask about it again.
+  savedBaseRota = { ...baseRota, pattern: [...baseRota.pattern] };
   return true;
 }
 
@@ -6067,6 +6124,12 @@ async function deleteSelectedRotaVersion(){
 
 // Persist base rota (from baseRota) + schedule + pay. Used by save and delete.
 async function persistRota(statusEl, successMsg){
+  // A hand edit to the current rota (Setup tab) either starts a new rota from
+  // today — keeping the old one as history for earlier days — or corrects a
+  // mistake across every date. Ask which.
+  if(savedBaseRota && savedBaseRota.rota_start && rotaVersionChanged(savedBaseRota, baseRota) && confirm(KEEP_PAST_ROTA_PROMPT)){
+    rotaSchedule = recordRotaHistory(rotaSchedule, savedBaseRota, dateKeyLocal(new Date()));
+  }
   statusEl.style.color = 'var(--text-dim)';
   statusEl.textContent = 'Saving…';
   const payload = {
@@ -6100,6 +6163,7 @@ async function persistRota(statusEl, successMsg){
     thu: payRates.thu, fri: payRates.fri, sat: payRates.sat
   });
   if(payError){ statusEl.style.color='var(--danger)'; statusEl.textContent=payError.message; return false; }
+  savedBaseRota = { ...baseRota, pattern: [...baseRota.pattern] };
   statusEl.style.color = 'var(--teal)';
   statusEl.textContent = successMsg;
   return true;
@@ -8184,8 +8248,12 @@ async function adminScheduleRota(saveStatus){
 async function adminReplaceRota(saveStatus){
   const ar = adminEditRota;
   const newBase = { rota_start: ar.rotaStart || '', weeks: ar.weeks, week_start_day: ar.weekStartDay, pattern: [...ar.pattern], rota_template_id: ar.rotaTemplateId || null };
-  const ok = await adminPersistRota(newBase, ar.schedule, saveStatus, 'Rota replaced.');
-  if(ok) ar.base = newBase;
+  let schedule = ar.schedule;
+  if(ar.base && ar.base.rota_start && rotaVersionChanged(ar.base, newBase) && confirm(KEEP_PAST_ROTA_PROMPT)){
+    schedule = recordRotaHistory(schedule, ar.base, dateKeyLocal(new Date()));
+  }
+  const ok = await adminPersistRota(newBase, schedule, saveStatus, 'Rota replaced.');
+  if(ok){ ar.base = newBase; ar.schedule = schedule; }
 }
 
 // Give the edited user a personal copy of a shared shift template (if they don't
