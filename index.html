@@ -2583,7 +2583,7 @@ const PDF_DAY_TOKEN = '(?:SUN(?:DAY)?|MON(?:DAY)?|TUE(?:SDAY)?|WED(?:NESDAY)?|TH
 // matched as a single unit so a list of these can be comma-separated.
 const PDF_DAY_RUN = '(?:' + PDF_DAY_TOKEN + '(?:\\s*(?:to|-)\\s*' + PDF_DAY_TOKEN + ')?)';
 // Lines that are structural/header noise and must never be mistaken for a stop+time row.
-const PDF_LEG_SKIP_RE = /^(Service\b|Revenue No\.|Journey No\.|Direction\b|Destination Code:|Bus Board No\.|Show NOT IN SERVICE|Sign ON|Commencing|Printed on|Page \d|Days:|ALWAYS BOARD)/i;
+const PDF_LEG_SKIP_RE = /^(Service\b|Revenue No\.|Journey No\.|Direction\b|Destination Code:|Bus Board No\.|Sign ON|Commencing|Printed on|Page \d|Days:|ALWAYS BOARD)/i;
 // Marks the start of one duty sheet: "<days> Duty Number: <name>" — a PDF
 // covering a duty that runs different days on different weekdays (e.g. a
 // "MON,TUE,WED,THU" section and a separate "FRI" section under the same
@@ -2687,7 +2687,8 @@ function parseDutyPdfText(text){
 
   const isGroupHeaderOrStopLine = (l) => PDF_LEG_SKIP_RE.test(l) || /^\d{3,4}$/.test(l)
     || /^Service\s+(\S+)/i.test(l) || /^Light$/i.test(l) || /^Journey No\./i.test(l)
-    || /^Break\/As Req\b/i.test(l) || /^PAY IN\b/i.test(l) || /^(.+?)\s+(\d{3,4})$/.test(l);
+    || /^Break\/As Req\b/i.test(l) || /^PAY IN\b/i.test(l) || /^FUEL\b/i.test(l)
+    || /^Show\s+NOT IN SERVICE\b/i.test(l) || /^(.+?)\s+(\d{3,4})$/.test(l);
 
   for(let i = 0; i < rawLines.length; i++){
     const line = rawLines[i];
@@ -2695,6 +2696,14 @@ function parseDutyPdfText(text){
     const svcM = line.match(/^Service\s+(\S+)/i);
     if(svcM){ flushGroup(); group = { route: svcM[1], stops: [], preNotes: [], postNotes: [] }; continue; }
     if(/^Light$/i.test(line)){ flushGroup(); group = { route: 'Light', stops: [], preNotes: [], postNotes: [] }; continue; }
+    // A not-in-service run's header ("Show NOT IN SERVICE" with "Light" at the
+    // far end of the same row) comes out as one line — it still starts a
+    // Light leg, rather than being skipped and its stops lost.
+    if(/^Show\s+NOT IN SERVICE\b/i.test(line)){
+      flushGroup();
+      group = { route: 'Light', stops: [], preNotes: ['Not in service'], postNotes: [] };
+      continue;
+    }
 
     const jnyM = line.match(/^Journey No\.\s*(\S+)/i);
     if(jnyM && group){ continue; }
@@ -2713,6 +2722,16 @@ function parseDutyPdfText(text){
     if(payInM){
       flushGroup();
       legs.push({ start: pdfMilToHHMM(payInM[1]), end: pdfMilToHHMM(payInM[2]), route: 'Pay in', from: '', to: '', extra: '' });
+      continue;
+    }
+
+    // "FUEL Bus E456 1017 - 1028" is a timed entry of its own too — without
+    // this, its trailing time made it look like a stop called "FUEL Bus E456
+    // 1017 -", tacked onto the end of the Light leg before it.
+    const fuelM = line.match(/^FUEL\b\s*(.*?)\s*(\d{3,4})\s*-\s*(\d{3,4})$/i);
+    if(fuelM){
+      flushGroup();
+      legs.push({ start: pdfMilToHHMM(fuelM[2]), end: pdfMilToHHMM(fuelM[3]), route: 'Fuel', from: '', to: '', extra: fuelM[1] });
       continue;
     }
 
