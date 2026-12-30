@@ -2879,7 +2879,7 @@ async function parsePdfImportFiles(){
           if(label) duty.name += ' (' + label + ')';
         }
         const sourceFile = duties.length > 1 ? file.name + ' — section ' + (idx + 1) : file.name;
-        pdfImportParsed.push({ duty, include: true, sourceFile });
+        pdfImportParsed.push({ duty, include: true, sourceFile, targetId: defaultPdfImportTarget(duty) });
       });
     } catch(err){
       pdfImportParsed.push({ duty: null, include: false, sourceFile: file.name, error: err.message || String(err) });
@@ -2888,6 +2888,32 @@ async function parsePdfImportFiles(){
   statusEl.style.color = 'var(--teal)';
   statusEl.textContent = 'Parsed ' + pdfImportParsed.length + ' duty/duties from ' + files.length + ' file(s) — review below, then Import all.';
   renderPdfImportPreview();
+}
+
+// Existing shift templates a parsed duty could be re-imported over: same duty
+// number, allowing for a day-group suffix on either side ("E01 (Fri)") or a
+// name the admin has since extended ("T101 - Sunday").
+function pdfImportMatches(duty){
+  const name = (duty.name || '').trim().toLowerCase();
+  if(!name) return [];
+  const base = name.replace(/\s*\(.*\)$/, '');
+  return templates.filter(t => {
+    const tn = (t.name || '').trim().toLowerCase();
+    return tn === name || tn === base || tn.startsWith(base + ' ') || tn.startsWith(base + '(');
+  });
+}
+
+// Re-importing a sheet should update its existing template rather than make a
+// duplicate, so default to the closest match: same name and same days, else
+// the only same-named one, else the only match with the same days.
+function defaultPdfImportTarget(duty){
+  const matches = pdfImportMatches(duty);
+  const name = (duty.name || '').trim().toLowerCase();
+  const sameDays = t => JSON.stringify((t.allowed_days || [true,true,true,true,true,true,true]).map(Boolean)) === JSON.stringify(duty.allowedDays.map(Boolean));
+  const exact = matches.filter(t => (t.name || '').trim().toLowerCase() === name);
+  const pick = exact.find(sameDays) || (exact.length === 1 ? exact[0] : null)
+    || (matches.filter(sameDays).length === 1 ? matches.find(sameDays) : null);
+  return pick ? pick.id : '';
 }
 
 function renderPdfImportPreview(){
@@ -2914,6 +2940,32 @@ function renderPdfImportPreview(){
     lbl.style.fontWeight = '600';
     title.appendChild(chk); title.appendChild(lbl);
     card.appendChild(title);
+
+    // Create a new template, or re-import over an existing one (updating it,
+    // and every unmodified copy on people's rotas, instead of duplicating it).
+    const matches = pdfImportMatches(d);
+    const targetRow = document.createElement('div'); targetRow.className = 'row';
+    const targetWrap = document.createElement('div');
+    targetWrap.innerHTML = '<label>Import as</label>';
+    const targetSel = document.createElement('select');
+    const dayLabel = t => dutyDayGroupLabel((t.allowed_days || [true,true,true,true,true,true,true]).map(Boolean)) || 'no days';
+    targetSel.innerHTML = '<option value="">A new template</option>' + matches.map(t =>
+      '<option value="' + escapeHtml(t.id) + '">Update existing: ' + escapeHtml(t.name)
+      + (t.category ? ' · ' + escapeHtml(t.category) : '') + ' · ' + escapeHtml(dayLabel(t)) + '</option>').join('');
+    targetSel.value = entry.targetId || '';
+    const targetNote = document.createElement('p');
+    targetNote.className = 'help'; targetNote.style.margin = '4px 0 0';
+    const setTargetNote = () => {
+      targetNote.textContent = entry.targetId
+        ? 'Replaces that template\'s times, days and duty board — it keeps its name, colour and category, and copies on people\'s rotas update too.'
+        : (matches.length ? 'A template with this duty number already exists — choose it above to update it instead of making a duplicate.' : '');
+      targetNote.style.color = (!entry.targetId && matches.length) ? 'var(--amber)' : '';
+    };
+    targetSel.onchange = () => { entry.targetId = targetSel.value; setTargetNote(); };
+    setTargetNote();
+    targetWrap.appendChild(targetSel); targetWrap.appendChild(targetNote);
+    targetRow.appendChild(targetWrap);
+    card.appendChild(targetRow);
 
     if(d.warnings.length){
       const w = document.createElement('p');
@@ -2981,11 +3033,19 @@ async function commitPdfImport(){
   if(toImport.length === 0){ statusEl.style.color='var(--danger)'; statusEl.textContent='Nothing selected to import.'; return; }
 
   statusEl.style.color = 'var(--text-dim)';
-  let done = 0;
+  let done = 0, updated = 0;
+  const newTemplateColor = document.getElementById('tpl-color').value;
   for(const entry of toImport){
     const d = entry.duty;
-    document.getElementById(target + '-name').value = d.name;
-    document.getElementById('tpl-category').value = category;
+    // Re-importing over an existing template goes through createTemplate()'s
+    // edit path, so it updates that row (and syncs unmodified copies) rather
+    // than inserting a duplicate. Its name, colour and category are kept,
+    // unless a category was given for this import.
+    const existing = entry.targetId ? templates.find(t => t.id === entry.targetId) : null;
+    editingItem.tpl = existing ? existing.id : null;
+    document.getElementById(target + '-name').value = existing ? existing.name : d.name;
+    document.getElementById('tpl-category').value = category || (existing ? (existing.category || '') : '');
+    document.getElementById('tpl-color').value = (existing && existing.color) || newTemplateColor;
     document.getElementById(target + '-allday').checked = false;
     document.getElementById(target + '-start').value = d.start;
     document.getElementById(target + '-end').value = d.end;
@@ -2997,9 +3057,10 @@ async function commitPdfImport(){
     statusEl.textContent = 'Importing ' + (done+1) + ' of ' + toImport.length + ' (' + d.name + ')…';
     await createTemplate();
     done++;
+    if(existing) updated++;
   }
   statusEl.style.color = 'var(--teal)';
-  statusEl.textContent = 'Imported ' + done + ' duty/duties.';
+  statusEl.textContent = 'Imported ' + done + ' duty/duties' + (updated ? ' (' + updated + ' updated in place, ' + (done - updated) + ' new)' : '') + '.';
   pdfImportParsed = [];
   document.getElementById('pdf-import-preview').innerHTML = '';
   document.getElementById('pdf-import-commit-btn').style.display = 'none';
